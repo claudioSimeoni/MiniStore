@@ -24,6 +24,10 @@ typedef struct{
 storage stgs[10];
 int next_id = 0;
 
+char* dir[100]; 
+int port; 
+
+
 void register_storage(int conn_desc, char** tokens){
     if(tokens[2] != NULL) custom_error("The REGISTER control message has too many arguments!");
     int st_port = validate_port(tokens[1]);
@@ -108,16 +112,28 @@ void* connection_handler(void* arg){
 
 
 
+
 int main(int argc, char **argv){
     if(argc != 4) custom_error("Invalid number of arguments!");
     int coord_port = validate_port(argv[1]);
     if(coord_port == -1) custom_error("Coordinator port is invalid!"); 
 
-    
+    // TODO: maybe check the dir
+    strcpy(dir, argv[3]);
+    port = validate_port(argv[2]); 
+    if(port == -1) custom_error("Storage port is invalid!"); 
 
-    int lis_desc = socket(AF_INET, SOCK_STREAM, 0);
-    struct sockaddr_in lis_addr = make_addr("127.0.0.1", coord_port);
-    if(listen(lis_desc, 10) == -1) custom_perror("listen");
+    int st_desc = socket(AF_INET, SOCK_STREAM, 0);
+    struct sockaddr_in st_addr = make_addr("127.0.0.1", port);
+    if(listen(st_desc, 10) == -1) custom_perror("listen");
+
+    int coord_desc = socket(AF_INET, SOCK_STREAM, 0);
+    struct sockaddr_in coord_addr = make_addr("127.0.0.1", coord_port);
+    if(listen(coord_desc, 10) == -1) custom_perror("listen");
+    connect(coord_desc, (const struct sockaddr*)&coord_addr, sizeof(coord_addr));
+
+
+
     
     while(1){
         int conn_desc = accept(lis_desc, NULL, NULL);
