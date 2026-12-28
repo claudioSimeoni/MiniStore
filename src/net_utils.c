@@ -96,13 +96,13 @@ int validate_remote_name(const char* rn){
     return 0; 
 }
 
-in_port_t validate_port(const char* str){
+int validate_port(const char* str){
     for(char *c = str; *c; c++){
         if((*c >= '0' && *c <= '9')) continue;
-        else return 0; 
+        else return -1; 
     }
 
-    in_port_t port = atoi(str);
-    if(port < 1 || port > 65535) return 0;
+    int port = atoi(str);
+    if(port < 1 || port > 65535) return -1;
     return port; 
 }

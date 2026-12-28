@@ -20,6 +20,6 @@ void tokenize_control_msg(char* buf, int end, char** tokens);
 
 int validate_remote_name(const char* rn);
 
-in_port_t validate_port(const char* str);
+int validate_port(const char* str);
 
 #endif
