@@ -1,1 +1,6 @@
 reference
+*.o
+client
+storage
+coordinator
+TODO.md
