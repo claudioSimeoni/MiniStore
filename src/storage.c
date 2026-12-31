@@ -5,63 +5,74 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#include <unistd.h>
 
 #include "net_utils.h"
 
-char* dir[100]; 
+char dir[MAX_DIR_LENGTH + 1]; 
 int port; 
-int coord_desc; 
 
-void upload(int conn_desc, char** tokens){
+conn_t lis; 
+conn_t coord;
+
+void upload(conn_t* cli, char** tokens){
     if(tokens[3] != NULL) custom_error("The UPLOAD control message has too many arguments!");
     if(validate_remote_name(tokens[1]) == -1) custom_error("remote_file is invalid!"); 
+    int sz = validate_size(tokens[2]);
+    if(sz == -1) custom_error("File size is invalid!");
     
-    char* ready_msg[513];
+    
+    char path_part[MAX_DIR_LENGTH + MAX_REMOTE_NAME_LENGTH + 7]; // leaving space for /, null terminator and .part
+    char path[MAX_DIR_LENGTH + MAX_REMOTE_NAME_LENGTH + 2];
+    strcpy(path_part, dir);
+    strcat(path_part, "/");
+    strcat(path_part, tokens[1]);
+
+    strncpy(path, path_part, strlen(path_part));
+    path[strlen(path_part)] = '\0';
+
+    strcat(path_part, ".part");
+    FILE* rf = fopen(path_part, "wb");
+
+
+    char ready_msg[MAX_CTRL_MSG + 1];
     int n = snprintf(ready_msg, sizeof(ready_msg), "READY\n");
-    if(n < 0 || n > sizeof(ready_msg)) custom_error("Invalid READY msg!");
-    if(send_all(conn_desc, ready_msg, sizeof(ready_msg)) == -1) custom_perror("send_all");
+    if(n < 0 || n > MAX_CTRL_MSG) custom_error("Invalid READY msg!");
+    if(send_all(cli, ready_msg, sizeof(ready_msg)) == -1) custom_perror("send_all");
 
-    char* tempdir[100];
-    strcpy(tempdir, dir);
-    strcat(tempdir, "/");
-    strcat(tempdir, tokens[1]);
-    FILE* rf = fopen(tempdir, "wb");
+    if(!rf) custom_error("remote_file could not be open!"); 
+    if(recv_file(cli, rf, (size_t)sz) == -1){
+        fprintf(stderr, "File was not received!"); 
+        if(unlink(path_part) == -1) custom_error("Couldn't delete the file!");
+        exit(1);
+    }   
 
-    int received = 0; 
-    int tot_bytes = atoi(tokens[2]); 
-    while(1){
-        char* buf[4096];
-        if(recv_all(conn_desc, buf, sizeof(buf)) <= 0) custom_perror("recv");
-        received += 4096;
-        if(received > tot_bytes) break; 
-    }
+    rename(path_part, path);
 }
 
-void connection_handler(int conn_desc){
-    char* ctrl_msg[512]; 
-    int received = recv_control_msg(conn_desc, ctrl_msg, sizeof(ctrl_msg));
-    if(received <= 0) custom_error("recv_control_msg");
+void connection_handler(conn_t* cli){
+    char ctrl_msg[MAX_CTRL_MSG + 1]; 
+    if(recv_control_msg(cli, ctrl_msg) <= 0) custom_error("recv_control_msg");
  
     // tokenization 
-    char* tokens[10] = {NULL};
-    int ctrl_end = strcspn(ctrl_msg, "\n");
-    tokenize_control_msg(ctrl_msg, ctrl_end, tokens);
+    char* tokens[MAX_TOKENS] = {NULL};
+    tokenize_control_msg(ctrl_msg, tokens, MAX_TOKENS);
 
     if(!tokens[0]) custom_error("Missing first argument in control message!");
     if(strcmp(tokens[0], "UPLOAD") == 0){
-        upload(conn_desc, tokens);
+        upload(cli, tokens);
     }
 }
 
-void register_storage(int coord_desc){
-    char* register_msg[513];
+void register_storage(){
+    char register_msg[MAX_CTRL_MSG + 1];
     int n = snprintf(register_msg, sizeof(register_msg), "REGISTER %d\n", port);
-    if(n < 0 || n > sizeof(register_msg)) custom_error("Invalid REGISTER msg!");
-    if(send_all(coord_desc, register_msg, sizeof(register_msg)) == -1) custom_perror("send_all");
+    if(n < 0 || n > MAX_CTRL_MSG) custom_error("Invalid REGISTER msg!");
+    if(send_all(&coord, register_msg, sizeof(register_msg)) == -1) custom_perror("send_all");
 
-    char* registered_msg[512]; 
-    int received = recv_control_msg(coord_desc, registered_msg, sizeof(registered_msg));
-    if(received <= 0) custom_error("recv_control_msg");
+    char registered_msg[MAX_CTRL_MSG + 1]; 
+    int rec = recv_control_msg(&coord, registered_msg);
+    if(rec <= 0) custom_error("recv_control_msg");
 }
 
 int main(int argc, char **argv){
@@ -74,18 +85,20 @@ int main(int argc, char **argv){
     port = validate_port(argv[2]); 
     if(port == -1) custom_error("Storage port is invalid!"); 
 
-    int lis_desc = socket(AF_INET, SOCK_STREAM, 0);
-    struct sockaddr_in lis_addr = make_addr("127.0.0.1", port);
-    if(listen(lis_desc, 10) == -1) custom_perror("listen");
+    lis.start = lis.end = 0; 
+    lis.fd = socket(AF_INET, SOCK_STREAM, 0);
+    if(listen(lis.fd, LISTEN_QUEUE_LENGTH) == -1) custom_perror("listen");
 
-    coord_desc = socket(AF_INET, SOCK_STREAM, 0);
-    struct sockaddr_in coord_addr = make_addr("127.0.0.1", coord_port);
-    if(listen(coord_desc, 10) == -1) custom_perror("listen");
-    connect(coord_desc, (const struct sockaddr*)&coord_addr, sizeof(coord_addr));
-    register_storage(coord_desc); 
+    coord.start = coord.end = 0;
+    coord.fd = socket(AF_INET, SOCK_STREAM, 0);
+    struct sockaddr_in coord_addr = make_addr(LOCAL_HOST, coord_port);
+    if(connect(coord.fd, (const struct sockaddr *)&coord_addr, sizeof(coord_addr)) == -1) custom_perror("connect");
+    register_storage(); 
 
     while(1){
-        int conn_desc = accept(lis_desc, NULL, NULL);
-        connection_handler(conn_desc);
+        conn_t cli;
+
+        initialize_conn(&cli, accept(&cli, NULL, NULL));
+        connection_handler(&cli);
     }
 }

@@ -5,77 +5,86 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#include <unistd.h>
 
 #include "net_utils.h"
 
+#define MAX_STORAGE_FILES 1024
+#define MAX_STORAGES 10
+
+conn_t lis; 
+
 typedef struct{
-    char* local_file;
-    char* remote_name;
+    char remote_name[MAX_REMOTE_NAME_LENGTH];
+    int sz;
 } stored_file;
 
 typedef struct{
     int storage_id;
     in_port_t storage_port;
     int active;
-    int file_ptr;
-    stored_file files[1024];
+    int next_file;
+    stored_file files[MAX_STORAGE_FILES];
 } storage;
 
-storage stgs[10];
+storage strg_list[MAX_STORAGES];
 int next_id = 0;
 
-void register_storage(int conn_desc, char** tokens){
+void register_storage(conn_t* strg, char** tokens){
     if(tokens[2] != NULL) custom_error("The REGISTER control message has too many arguments!");
-    int st_port = validate_port(tokens[1]);
-    if(st_port == -1) custom_error("Storage port is invalid!"); 
+    int strg_port = validate_port(tokens[1]);
+    if(strg_port == -1) custom_error("Storage port is invalid!"); 
 
-    stgs[next_id].storage_id = next_id;
-    stgs[next_id].storage_port = st_port;
-    stgs[next_id].file_ptr = 0; 
-    stgs[next_id].active = 1;
+    // check maximum number of storages
+
+    strg_list[next_id].storage_id = next_id;
+    strg_list[next_id].storage_port = strg_port;
+    strg_list[next_id].next_file = 0; 
+    strg_list[next_id].active = 1;
     
-    char* registered_msg[513];
+    char registered_msg[MAX_CTRL_MSG + 1];
     int n = snprintf(registered_msg, sizeof(registered_msg), "REGISTERED %d\n", next_id);
-    if(n < 0 || n > sizeof(registered_msg)) custom_error("Invalid REGISTERED msg!");
-    if(send_all(conn_desc, registered_msg, sizeof(registered_msg)) == -1) custom_perror("send_all");
+    if(n < 0 || n > MAX_CTRL_MSG) custom_error("Invalid REGISTERED msg!");
+    if(send_all(strg, registered_msg, sizeof(registered_msg)) == -1) custom_error("send_all");
     next_id++;
 }
 
-void ack(int conn_desc, char* stored_msg, int st_id){
+void ack(conn_t* cli, char* stored_msg, int st_id){
     // tokenization
-    char* tokens[10] = {NULL};
-    int stored_end = strcspn(stored_msg, "\n");
-    tokenize_control_msg(stored_msg, stored_end, tokens);
+    char* tokens[MAX_TOKENS] = {NULL};
+    tokenize_control_msg(stored_msg, tokens, MAX_TOKENS);
 
-    if(tokens[3] != NULL) custom_error("The STORED control message has too many arguments!");
+    if(tokens[3] != NULL) custom_error("The STORED control message has too many arguments!"); // Are these checks necessary? 
     if(validate_remote_name(tokens[2]) == -1) custom_error("remote_file is invalid!"); 
+    int sz = validate_size(tokens[2]);
+    if(sz == -1) custom_error("File size is invalid!");
 
-    stgs[st_id].files[stgs[st_id].file_ptr].local_file = tokens[1];
-    stgs[st_id].files[stgs[st_id].file_ptr].remote_name = tokens[2];
-    stgs[st_id].file_ptr++; 
+    strcpy(strg_list[st_id].files[strg_list[st_id].next_file].remote_name, tokens[1]);
+    strg_list[st_id].files[strg_list[st_id].next_file].sz = sz;
+    strg_list[st_id].next_file++; 
     
-    char* ack_msg[513];
+    char ack_msg[MAX_CTRL_MSG + 1];
     int n = snprintf(ack_msg, sizeof(ack_msg), "ACK\n");
-    if(n < 0 || n > sizeof(ack_msg)) custom_error("Invalid ACK msg!");
-    if(send_all(conn_desc, ack_msg, sizeof(ack_msg)) == -1) custom_perror("send_all");
+    if(n < 0 || n > MAX_CTRL_MSG) custom_error("Invalid ACK msg!");
+    if(send_all(cli, ack_msg, sizeof(ack_msg)) == -1) custom_perror("send_all");
 }
 
-void store(int conn_desc, char** tokens){
+void store(conn_t* cli, char** tokens){
     if(tokens[3] != NULL) custom_error("The PUT control message has too many arguments!");
-    if(validate_remote_name(tokens[2]) == -1) custom_error("remote_file is invalid!"); 
+    if(validate_remote_name(tokens[1]) == -1) custom_error("remote_file is invalid!"); 
+    if(validate_size(tokens[2]) == -1) custom_error("File size is invalid!");
 
     for(int i=0; i<next_id; i++){
-        if(stgs[i].active){
-            char* store_msg[513];
-            int n = snprintf(store_msg, sizeof(store_msg), "STORE %d 127.0.0.1 %d\n", stgs[i].storage_id, stgs[i].storage_port);
-            if(n < 0 || n > sizeof(store_msg)) custom_error("Invalid STORE msg!");
-            if(send_all(conn_desc, store_msg, sizeof(store_msg)) == -1) custom_perror("send_all");
+        if(strg_list[i].active){
+            char store_msg[MAX_FILE_SIZE + 1];
+            int n = snprintf(store_msg, sizeof(store_msg), "STORE %d 127.0.0.1 %d\n", strg_list[i].storage_id, strg_list[i].storage_port);
+            if(n < 0 || n > MAX_FILE_SIZE) custom_error("Invalid STORE msg!");
+            if(send_all(cli, store_msg, sizeof(store_msg)) == -1) custom_perror("send_all");
 
-            char* stored_msg[512]; 
-            int received = recv_control_msg(conn_desc, stored_msg, sizeof(stored_msg));
-            if(received <= 0) custom_error("recv_control_msg");
+            char stored_msg[MAX_FILE_SIZE + 1]; 
+            if(recv_control_msg(cli, stored_msg) <= 0) custom_error("recv_control_msg");
         
-            ack(conn_desc, stored_msg, i);
+            ack(cli, stored_msg, i);
             return; 
         }
     }
@@ -83,51 +92,53 @@ void store(int conn_desc, char** tokens){
     exit(1);
 }
 
-
-
 void* connection_handler(void* arg){
-    int conn_desc = *(int *)arg;
+    conn_t* cli = (conn_t*)arg;
+    int client = -1; 
 
-    char* ctrl_msg[512]; 
-    int received = recv_control_msg(conn_desc, ctrl_msg, sizeof(ctrl_msg));
-    if(received <= 0) custom_error("recv_control_msg");
- 
-    // tokenization
-    char* tokens[10] = {NULL};
-    int ctrl_end = strcspn(ctrl_msg, "\n");
-    tokenize_control_msg(ctrl_msg, ctrl_end, tokens);
+    while(1){
+        if(client == 1){
+            close(cli->fd);
+            break;
+        }
 
-    if(!tokens[0]) custom_error("Missing first argument in control message!");
-    if(strcmp(tokens[0], "REGISTER") == 0){
-        register_storage(conn_desc, tokens);
-    }
-    else if(strcmp(tokens[0], "PUT") == 0){
-        store(conn_desc, tokens);
+        // recv control message
+        char ctrl_msg[MAX_FILE_SIZE + 1]; 
+        if(recv_control_msg(&cli, ctrl_msg) <= 0) custom_error("recv_control_msg");
+
+        // tokenization
+        char* tokens[10] = {NULL};
+        tokenize_control_msg(ctrl_msg, tokens, 10);
+
+        if(!tokens[0]) custom_error("Missing first argument in control message!");
+        if(strcmp(tokens[0], "REGISTER") == 0){
+            client = 0;
+            register_storage(cli, tokens);
+        }
+        else if(strcmp(tokens[0], "PUT") == 0 && client == -1){
+            client = 1;
+            store(cli, tokens);
+        }
     }
 }
-
-
 
 int main(int argc, char **argv){
     if(argc != 2) custom_error("Invalid number of arguments!");
     int coord_port = validate_port(argv[1]);
     if(coord_port == -1) custom_error("Coordinator port is invalid!"); 
 
-    int lis_desc = socket(AF_INET, SOCK_STREAM, 0);
-    struct sockaddr_in lis_addr = make_addr("127.0.0.1", coord_port);
-    if(listen(lis_desc, 10) == -1) custom_perror("listen");
-    
+    lis.start = lis.end = 0; 
+    lis.fd = socket(AF_INET, SOCK_STREAM, 0);
+    if(listen(lis.fd, LISTEN_QUEUE_LENGTH) == -1) custom_perror("listen");
     while(1){
-        int conn_desc = accept(lis_desc, NULL, NULL);
+        conn_t* cli = malloc(sizeof(*cli));
+        initialize_conn(cli, accept(lis.fd, NULL, NULL));
 
-        int *arg = malloc(sizeof(*arg));
-        *arg = conn_desc; 
         pthread_t tid;
-        int err = pthread_create(&tid, NULL, connection_handler, arg); 
-
+        int err = pthread_create(&tid, NULL, connection_handler, cli); 
         if(err != 0){
-            free(arg);
-            close(conn_desc);
+            free(cli);
+            close(cli->fd);
         }
         else{
             pthread_detach(tid); 

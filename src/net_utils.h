@@ -5,17 +5,32 @@
 #include <netinet/in.h>
 
 #define MAX_CTRL_MSG 512
+#define MAX_FILE_SIZE 10485760
+#define MAX_PORT 65535
+#define MAX_TOKENS 10
+#define LISTEN_QUEUE_LENGTH 10
+#define BUFFER_SIZE 4096
+#define MAX_REMOTE_NAME_LENGTH 64
+#define MAX_LOCAL_NAME_LENGTH 64
+#define MAX_DIR_LENGTH 4096
+#define LOCAL_HOST "127.0.0.1"
 
 typedef struct {
     int fd;
-    char buf[4096];
+    char buf[BUFFER_SIZE];
     size_t start;
     size_t end;
 } conn_t;
 
+void initialize_conn(conn_t* c, int fd);
+
 ssize_t send_all(conn_t* c, const void *buf, size_t len);
 
 ssize_t recv_all(conn_t* c, void *buf, size_t len);
+
+int send_file(conn_t* c, FILE* fd, size_t len);
+
+int recv_file(conn_t* c, FILE* fd, size_t len);
 
 ssize_t recv_control_msg(conn_t* c, char* buf);
 
@@ -30,5 +45,7 @@ int tokenize_control_msg(char* buf, char** tokens, size_t tokens_size);
 int validate_remote_name(const char* rn);
 
 int validate_port(const char* str);
+
+int validate_size(const char* str);
 
 #endif

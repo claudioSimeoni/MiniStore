@@ -9,12 +9,10 @@
 
 #include "net_utils.h"
 
-typedef struct {
-    int fd;
-    char buf[4096];
-    size_t start;
-    size_t end;
-} conn_t;
+void initialize_conn(conn_t* c, int fd){
+    c->start = c->end = 0;
+    c->fd = fd;
+}
 
 size_t min(size_t a, size_t b) {
     return a < b ? a : b;
@@ -45,6 +43,34 @@ ssize_t recv_all(conn_t* c, void* buf, size_t len){
     memcpy(buf, c->buf, len);
     c->start += len; 
     return (ssize_t)len; 
+}
+
+int send_file(conn_t* c, FILE* fd, size_t len){
+    char buf[BUFFER_SIZE];
+
+    while(len > 0){
+        size_t to_read = len < BUFFER_SIZE ? len : BUFFER_SIZE;
+        if(fread(buf, 1, to_read, fd) != to_read) return -1;
+        if(send_all(c, buf, to_read) != (ssize_t)to_read) return -1; 
+
+        len -= to_read; 
+    }
+
+    return 0;
+}
+
+int recv_file(conn_t* c, FILE* fd, size_t len){
+    char buf[BUFFER_SIZE];
+
+    while(len > 0){
+        size_t to_write = len < BUFFER_SIZE ? len : BUFFER_SIZE;
+        if(recv_all(c, buf, to_write) != (ssize_t)to_write) return -1; 
+        if(fwrite(buf, 1, to_write, fd) != to_write) return -1;
+
+        len -= to_write; 
+    }
+
+    return 0;
 }
 
 ssize_t recv_control_msg(conn_t* c, char* buf){
@@ -129,7 +155,7 @@ int validate_port(const char* str){
     }
     int port = atoi(str);
     if(port < 1 || port > 65535) return -1;
-    return port; 
+    return port;
 }
 
 int validate_size(const char* str){
@@ -137,5 +163,7 @@ int validate_size(const char* str){
         if((*c >= '0' && *c <= '9')) continue;
         else return -1; 
     }
-    return atoi(str); 
+    int sz = atoi(str);
+    if(sz < 1 || sz > MAX_FILE_SIZE) return -1;
+    return sz; 
 }
