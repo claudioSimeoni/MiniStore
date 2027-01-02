@@ -9,9 +9,10 @@
 
 #include "net_utils.h"
 
-void initialize_conn(conn_t* c, int fd){
+int initialize_conn(conn_t* c, int fd){
     c->start = c->end = 0;
     c->fd = fd;
+    return fd; 
 }
 
 size_t min(size_t a, size_t b) {
@@ -73,7 +74,7 @@ int recv_file(conn_t* c, FILE* fd, size_t len){
     return 0;
 }
 
-ssize_t recv_control_msg(conn_t* c, char* buf){
+ssize_t recv_ctrl_msg(conn_t* c, char* buf){
     memmove(c->buf, c->buf + c->start, c->end - c->start);
     c->end -= c->start;
     c->start = 0; 
@@ -107,14 +108,24 @@ struct sockaddr_in make_addr(const char* ip, in_port_t port){
     return sa;
 }
 
-void custom_error(const char* str){
-    fprintf(stderr, str);
+void fatal_error(const char* str){
+    fprintf(stderr, "%s\n", str);
     exit(1); 
 }
 
-void custom_perror(const char* str){
+void fatal_perror(const char* str){
     perror(str);
     exit(1);
+}
+
+int custom_error(const char* str){
+    fprintf(stderr, "%s\n", str);
+    return -1; 
+}
+
+int custom_perror(const char* str){
+    perror(str);
+    return -1; 
 }
 
 // returns the index of the '\n' before substituting it with a '\0' and -1 on error

@@ -24,7 +24,7 @@ typedef struct {
     size_t end;
 } conn_t;
 
-void initialize_conn(conn_t* c, int fd);
+int initialize_conn(conn_t* c, int fd);
 
 ssize_t send_all(conn_t* c, const void *buf, size_t len);
 
@@ -34,11 +34,15 @@ int send_file(conn_t* c, FILE* fd, size_t len);
 
 int recv_file(conn_t* c, FILE* fd, size_t len);
 
-ssize_t recv_control_msg(conn_t* c, char* buf);
+ssize_t recv_ctrl_msg(conn_t* c, char* buf);
 
-void custom_error(const char* str);
+void fatal_error(const char* str);
 
-void custom_perror(const char* str);
+void fatal_perror(const char* str);
+
+int custom_error(const char* str);
+
+int custom_perror(const char* str);
 
 struct sockaddr_in make_addr(const char* ip, in_port_t port);
 
