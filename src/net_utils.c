@@ -164,6 +164,16 @@ int validate_size(const char* str){
         else return -1; 
     }
     int sz = atoi(str);
-    if(sz < 1 || sz > MAX_FILE_SIZE) return -1;
+    if(sz < 0 || sz > MAX_FILE_SIZE) return -1;
+    return sz; 
+}
+
+int validate_storage_id(const char* str){
+    for(char *c = str; *c; c++){
+        if((*c >= '0' && *c <= '9')) continue;
+        else return -1; 
+    }
+    int sz = atoi(str);
+    if(sz < 0 || sz >= MAX_STORAGES) return -1;
     return sz; 
 }

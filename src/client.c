@@ -11,6 +11,8 @@ conn_t strg;
 
 void upload_file(FILE* lf, struct stat* st){
     if(send_file(&strg, lf, st->st_size) == -1) custom_error("File could not be sent!");
+
+    
 }
 
 void upload(char* store_msg, const char* local_file, const char* remote_file, FILE* lf, struct stat* st){
@@ -26,14 +28,14 @@ void upload(char* store_msg, const char* local_file, const char* remote_file, FI
 
     // connect
     initialize_conn(&strg, socket(AF_INET, SOCK_STREAM, 0));
-    struct sockaddr_in strg_addr = make_addr(tokens[3], strg_port);
-    if(connect(&strg, (const struct sockaddr *)&strg_addr, sizeof(strg_addr)) == -1) custom_perror("connect");
+    struct sockaddr_in strg_addr = make_addr(tokens[2], strg_port);
+    if(connect(strg.fd, (const struct sockaddr *)&strg_addr, sizeof(strg_addr)) == -1) custom_perror("connect");
 
     // send UPLOAD
     char upload_msg[MAX_CTRL_MSG + 1];
     int n = snprintf(upload_msg, sizeof(upload_msg), "UPLOAD %s %ld\n", remote_file, st->st_size);
     if(n < 0 || n > MAX_CTRL_MSG) custom_error("Invalid UPLOAD msg!"); 
-    if(send_all(&strg, upload_msg, sizeof(upload_msg)) == -1) custom_error("send_all");
+    if(send_all(&strg, upload_msg, strlen(upload_msg)) == -1) custom_error("send_all");
 
     // recv READY
     char ready_msg[MAX_CTRL_MSG + 1]; 

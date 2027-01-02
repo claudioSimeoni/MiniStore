@@ -12,8 +12,10 @@
 #define BUFFER_SIZE 4096
 #define MAX_REMOTE_NAME_LENGTH 64
 #define MAX_LOCAL_NAME_LENGTH 64
-#define MAX_DIR_LENGTH 4096
+#define MAX_DIR_LENGTH 64
 #define LOCAL_HOST "127.0.0.1"
+#define MAX_STORAGE_FILES 1024
+#define MAX_STORAGES 10
 
 typedef struct {
     int fd;
@@ -47,5 +49,7 @@ int validate_remote_name(const char* rn);
 int validate_port(const char* str);
 
 int validate_size(const char* str);
+
+int validate_storage_id(const char* str);
 
 #endif

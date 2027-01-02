@@ -11,6 +11,7 @@
 
 char dir[MAX_DIR_LENGTH + 1]; 
 int port; 
+int id;
 
 conn_t lis; 
 conn_t coord;
@@ -20,34 +21,38 @@ void upload(conn_t* cli, char** tokens){
     if(validate_remote_name(tokens[1]) == -1) custom_error("remote_file is invalid!"); 
     int sz = validate_size(tokens[2]);
     if(sz == -1) custom_error("File size is invalid!");
-    
-    
-    char path_part[MAX_DIR_LENGTH + MAX_REMOTE_NAME_LENGTH + 7]; // leaving space for /, null terminator and .part
-    char path[MAX_DIR_LENGTH + MAX_REMOTE_NAME_LENGTH + 2];
-    strcpy(path_part, dir);
-    strcat(path_part, "/");
-    strcat(path_part, tokens[1]);
 
-    strncpy(path, path_part, strlen(path_part));
-    path[strlen(path_part)] = '\0';
-
-    strcat(path_part, ".part");
+    char path[MAX_DIR_LENGTH + MAX_REMOTE_NAME_LENGTH + 2]; // leaving space for / and null terminator
+    char path_part[sizeof(path) + 5]; // leaving space for .part
+    snprintf(path, sizeof(path), "%s/%s", dir, tokens[1]);
+    snprintf(path_part, sizeof(path_part), "%s.part", path);
     FILE* rf = fopen(path_part, "wb");
-
+    if(!rf) custom_error("remote_file could not be open!"); 
 
     char ready_msg[MAX_CTRL_MSG + 1];
     int n = snprintf(ready_msg, sizeof(ready_msg), "READY\n");
     if(n < 0 || n > MAX_CTRL_MSG) custom_error("Invalid READY msg!");
-    if(send_all(cli, ready_msg, sizeof(ready_msg)) == -1) custom_perror("send_all");
+    if(send_all(cli, ready_msg, strlen(ready_msg)) == -1) custom_perror("send_all");
 
-    if(!rf) custom_error("remote_file could not be open!"); 
     if(recv_file(cli, rf, (size_t)sz) == -1){
         fprintf(stderr, "File was not received!"); 
-        if(unlink(path_part) == -1) custom_error("Couldn't delete the file!");
+        if(unlink(path_part) == -1) custom_error("Couldn't delete the .part file!");
         exit(1);
     }   
 
-    rename(path_part, path);
+    if(fclose(rf) == EOF) custom_perror("fclose"); 
+    if(rename(path_part, path) == -1) custom_perror("rename");
+
+    char stored_msg[MAX_CTRL_MSG + 1];
+    n = snprintf(stored_msg, sizeof(stored_msg), "STORED %s %s\n", tokens[1], tokens[2]);
+    if(n < 0 || n > MAX_CTRL_MSG) custom_error("Invalid STORED msg!");
+    if(send_all(&coord, stored_msg, strlen(stored_msg)) == -1) custom_perror("send_all");
+
+    char ack_msg[MAX_CTRL_MSG + 1]; 
+    if(recv_control_msg(&coord, ack_msg) <= 0) custom_error("recv_control_msg");
+    if(strcmp(ack_msg, "ACK\n") != 0) custom_error("Expecting ACK message!"); 
+
+    if(send_all(cli, stored_msg, strlen(stored_msg)) == -1) custom_perror("send_all");
 }
 
 void connection_handler(conn_t* cli){
@@ -68,11 +73,19 @@ void register_storage(){
     char register_msg[MAX_CTRL_MSG + 1];
     int n = snprintf(register_msg, sizeof(register_msg), "REGISTER %d\n", port);
     if(n < 0 || n > MAX_CTRL_MSG) custom_error("Invalid REGISTER msg!");
-    if(send_all(&coord, register_msg, sizeof(register_msg)) == -1) custom_perror("send_all");
+    if(send_all(&coord, register_msg, strlen(register_msg)) == -1) custom_perror("send_all");
 
     char registered_msg[MAX_CTRL_MSG + 1]; 
-    int rec = recv_control_msg(&coord, registered_msg);
-    if(rec <= 0) custom_error("recv_control_msg");
+    if(recv_control_msg(&coord, registered_msg) <= 0) custom_error("recv_control_msg");
+    
+    // tokenization 
+    char* tokens[MAX_TOKENS] = {NULL};
+    tokenize_control_msg(registered_msg, tokens, MAX_TOKENS);
+
+    if(strcmp(tokens[0], "REGISTERED") != 0) custom_error("Expecting REGISTERED message!");
+    int id_check = validate_storage_id(tokens[1]);
+    if(id_check == -1) custom_error("Invalid storage id received from coordinator!");
+    id = id_check;
 }
 
 int main(int argc, char **argv){
@@ -85,9 +98,12 @@ int main(int argc, char **argv){
     port = validate_port(argv[2]); 
     if(port == -1) custom_error("Storage port is invalid!"); 
 
-    lis.start = lis.end = 0; 
-    lis.fd = socket(AF_INET, SOCK_STREAM, 0);
-    if(listen(lis.fd, LISTEN_QUEUE_LENGTH) == -1) custom_perror("listen");
+
+    // ero qui bro
+    initialize_conn(&lis, socket(AF_INET, SOCK_STREAM, 0));
+    struct sockaddr_in addr = make_addr(LOCAL_HOST, port);
+    if (bind(lis.fd, (struct sockaddr*)&addr, sizeof(addr)) == -1) custom_perror("bind");
+    if (listen(lis.fd, LISTEN_QUEUE_LENGTH) == -1) custom_perror("listen");
 
     coord.start = coord.end = 0;
     coord.fd = socket(AF_INET, SOCK_STREAM, 0);
@@ -98,7 +114,8 @@ int main(int argc, char **argv){
     while(1){
         conn_t cli;
 
-        initialize_conn(&cli, accept(&cli, NULL, NULL));
+        initialize_conn(&cli, accept(lis.fd, NULL, NULL));
         connection_handler(&cli);
+        close(cli.fd); 
     }
 }

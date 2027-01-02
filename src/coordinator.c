@@ -9,9 +9,6 @@
 
 #include "net_utils.h"
 
-#define MAX_STORAGE_FILES 1024
-#define MAX_STORAGES 10
-
 conn_t lis; 
 
 typedef struct{
@@ -45,7 +42,7 @@ void register_storage(conn_t* strg, char** tokens){
     char registered_msg[MAX_CTRL_MSG + 1];
     int n = snprintf(registered_msg, sizeof(registered_msg), "REGISTERED %d\n", next_id);
     if(n < 0 || n > MAX_CTRL_MSG) custom_error("Invalid REGISTERED msg!");
-    if(send_all(strg, registered_msg, sizeof(registered_msg)) == -1) custom_error("send_all");
+    if(send_all(strg, registered_msg, strlen(registered_msg)) == -1) custom_error("send_all");
     next_id++;
 }
 
@@ -66,7 +63,7 @@ void ack(conn_t* cli, char* stored_msg, int st_id){
     char ack_msg[MAX_CTRL_MSG + 1];
     int n = snprintf(ack_msg, sizeof(ack_msg), "ACK\n");
     if(n < 0 || n > MAX_CTRL_MSG) custom_error("Invalid ACK msg!");
-    if(send_all(cli, ack_msg, sizeof(ack_msg)) == -1) custom_perror("send_all");
+    if(send_all(cli, ack_msg, strlen(ack_msg)) == -1) custom_perror("send_all");
 }
 
 void store(conn_t* cli, char** tokens){
@@ -79,7 +76,7 @@ void store(conn_t* cli, char** tokens){
             char store_msg[MAX_FILE_SIZE + 1];
             int n = snprintf(store_msg, sizeof(store_msg), "STORE %d 127.0.0.1 %d\n", strg_list[i].storage_id, strg_list[i].storage_port);
             if(n < 0 || n > MAX_FILE_SIZE) custom_error("Invalid STORE msg!");
-            if(send_all(cli, store_msg, sizeof(store_msg)) == -1) custom_perror("send_all");
+            if(send_all(cli, store_msg, strlen(store_msg)) == -1) custom_perror("send_all");
 
             char stored_msg[MAX_FILE_SIZE + 1]; 
             if(recv_control_msg(cli, stored_msg) <= 0) custom_error("recv_control_msg");
@@ -104,7 +101,7 @@ void* connection_handler(void* arg){
 
         // recv control message
         char ctrl_msg[MAX_FILE_SIZE + 1]; 
-        if(recv_control_msg(&cli, ctrl_msg) <= 0) custom_error("recv_control_msg");
+        if(recv_control_msg(cli, ctrl_msg) <= 0) custom_error("recv_control_msg");
 
         // tokenization
         char* tokens[10] = {NULL};
@@ -127,9 +124,11 @@ int main(int argc, char **argv){
     int coord_port = validate_port(argv[1]);
     if(coord_port == -1) custom_error("Coordinator port is invalid!"); 
 
-    lis.start = lis.end = 0; 
-    lis.fd = socket(AF_INET, SOCK_STREAM, 0);
-    if(listen(lis.fd, LISTEN_QUEUE_LENGTH) == -1) custom_perror("listen");
+    initialize_conn(&lis, socket(AF_INET, SOCK_STREAM, 0));
+    struct sockaddr_in addr = make_addr(LOCAL_HOST, coord_port);
+    if (bind(lis.fd, (struct sockaddr*)&addr, sizeof(addr)) == -1) custom_perror("bind");
+    if (listen(lis.fd, LISTEN_QUEUE_LENGTH) == -1) custom_perror("listen");
+
     while(1){
         conn_t* cli = malloc(sizeof(*cli));
         initialize_conn(cli, accept(lis.fd, NULL, NULL));
