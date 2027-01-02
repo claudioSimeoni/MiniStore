@@ -3,19 +3,16 @@
 #include <netinet/in.h>
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "net_utils.h"
 
 conn_t coord;
 conn_t strg; 
 
-void upload_file(FILE* lf, struct stat* st){
-    if(send_file(&strg, lf, st->st_size) == -1) custom_error("File could not be sent!");
+// TODO: close all the fd / sd 
 
-    
-}
-
-void upload(char* store_msg, const char* local_file, const char* remote_file, FILE* lf, struct stat* st){
+void upload(char* store_msg, const char* remote_file, FILE* lf, struct stat* st){
     // tokenization
     char* tokens[MAX_TOKENS] = {NULL};
     tokenize_control_msg(store_msg, tokens, MAX_TOKENS);
@@ -41,8 +38,17 @@ void upload(char* store_msg, const char* local_file, const char* remote_file, FI
     char ready_msg[MAX_CTRL_MSG + 1]; 
     if(recv_control_msg(&strg, ready_msg) <= 0) custom_error("recv_control_msg");
     if(strcmp(ready_msg, "READY\n") != 0) custom_error("Expected control message: READY!");
-    
-    upload_file(lf, st);
+
+    // uploading file
+    if(send_file(&strg, lf, st->st_size) == -1) custom_error("File could not be sent!");
+
+    char stored_msg[MAX_CTRL_MSG + 1]; 
+    if(recv_control_msg(&strg, stored_msg) <= 0) custom_error("recv_control_msg");
+
+    char expected_msg[MAX_CTRL_MSG + 1]; 
+    snprintf(expected_msg, sizeof(expected_msg), "STORED %s %ld\n", remote_file, st->st_size);
+    if(strcmp(stored_msg, expected_msg) != 0) custom_error("Expected STORAGE message invalid!");
+    if(close(strg.fd) == -1) custom_perror("close");
 }
 
 void put(const char* local_file, const char* remote_file){
@@ -64,7 +70,10 @@ void put(const char* local_file, const char* remote_file){
     // recv STORE
     char store_msg[MAX_CTRL_MSG + 1]; 
     if(recv_control_msg(&coord, store_msg) <= 0) custom_error("recv_control_msg");
-    upload(store_msg, local_file, remote_file, lf, &st);
+    if(close(coord.fd) == -1) custom_perror("close");
+
+    upload(store_msg, remote_file, lf, &st);
+    if(fclose(lf) == -1) custom_perror("fclose");
 }
 
 void get(in_port_t coord_port, const char* remote_file, const char* local_file, FILE* lf){
